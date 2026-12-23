@@ -516,8 +516,9 @@ Run — the model is bind-mounted at `/model`, never baked in:
 ```bash
 docker run --rm -v /nvme/glm52_i4:/model colibri info
 docker run --rm -it -v /nvme/glm52_i4:/model colibri chat --ram 24
-docker run --rm -p 5000:5000 -v /nvme/glm52_i4:/model colibri \
-    serve --host 0.0.0.0 --model-id glm-5.2 --ram 24
+export COLI_API_KEY="$(openssl rand -hex 32)"
+docker run --rm -p 127.0.0.1:5000:5000 -e COLI_API_KEY -v /nvme/glm52_i4:/model colibri \
+    serve --host 0.0.0.0 --port 5000 --model-id glm-5.2 --ram 24
 ```
 
 **Reaching it from another machine (or `coli web`).** Binding `--host 0.0.0.0`
@@ -547,10 +548,16 @@ matching `--user`).
 ### One-command server (docker compose)
 
 ```bash
-MODEL_DIR=/nvme/glm52_i4 COLI_RAM=24 docker compose -f docker/docker-compose.yml up
+export COLI_API_KEY="$(openssl rand -hex 32)"
+export MODEL_DIR=/nvme/glm52_i4
+COLI_RAM=24 docker compose -f docker/docker-compose.yml up --build -d
+# Once the model is ready, run in the same shell
+curl -H "Authorization: Bearer $COLI_API_KEY" http://127.0.0.1:5000/v1/models
 ```
 
-Serves the OpenAI-compatible API on `localhost:5000`. The converter (which
+Compose publishes the API only on `127.0.0.1:5000` and requires a nonempty
+`COLI_API_KEY`. Reuse an existing secret instead of generating one if your
+clients already have it. The converter (which
 needs PyTorch) is intentionally not in this image — convert from a source
 checkout, then point `MODEL_DIR` at the result.
 

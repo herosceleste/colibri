@@ -1,8 +1,10 @@
 # colibri — OpenAI-compatible server in one command.
 #
+#   export COLI_API_KEY="$(openssl rand -hex 32)"
 #   MODEL_DIR=/nvme/glm52_i4 docker compose -f docker/docker-compose.yml up
 #
-# Then: curl http://localhost:5000/v1/chat/completions -d '{"model":"glm-5.2",
+# Then: curl -H "Authorization: Bearer $COLI_API_KEY" \
+#   -H "Content-Type: application/json" http://localhost:5000/v1/chat/completions -d '{"model":"glm-5.2",
 #   "messages":[{"role":"user","content":"Hi"}]}'
 #
 # The model is bind-mounted read-only from MODEL_DIR on the host — keep it on
@@ -14,16 +16,19 @@ services:
       dockerfile: docker/Dockerfile.slim
     image: colibri
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     volumes:
       - "${MODEL_DIR:?set MODEL_DIR to the int4 model directory}:/model:ro"
     environment:
+      COLI_API_KEY: "${COLI_API_KEY:?set COLI_API_KEY for the API server}"
       # RAM budget in GB: more cached experts = faster. Size to the host.
       COLI_RAM: "${COLI_RAM:-24}"
     command:
       - serve
       - --host
       - 0.0.0.0
+      - --port
+      - "5000"
       - --model-id
       - glm-5.2
       - --ram
