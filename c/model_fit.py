@@ -301,15 +301,24 @@ def machine_from_hw(hw, ram_gbs=None, disk=None, cuda_devices=None, cpu_gbs=None
                       "vram": g.get("total_bytes") or 0, "gbs": gbs, "source": "driver" if driver_gbs(dev) else "name"})
     vk = (hw.get("gpu") or {}).get("vulkan")
     integrated = None
-    if vk and vk.get("type") == "discrete" and (vk.get("vendor") or "") != "NVIDIA":
+    vk_card = None
+    if vk and vk.get("type") == "discrete":
         name = re.sub(r"^Microsoft Direct3D12 \((.+)\)$", r"\1", vk.get("name") or "")
-        cards.append({"name": name, "vendor": vk.get("vendor"), "kind": "discrete",
-                      "vram": vk.get("device_local_bytes") or 0,
-                      "gbs": card_gbs(name, vk.get("device_local_bytes")), "source": "name"})
+        # Reuse the driver's bandwidth when both probes found the same card.
+        match = next((c for c in cards if c["name"] == name), None)
+        vk_card = {"name": name, "vendor": vk.get("vendor"), "kind": "discrete",
+                   "vram": vk.get("device_local_bytes") or (match or {}).get("vram", 0),
+                   "gbs": match["gbs"] if match else card_gbs(name, vk.get("device_local_bytes")),
+                   "source": match["source"] if match else "name"}
+        # Vulkan can spell the same NVIDIA device differently from nvidia-smi.
+        # A second listing must never increase the CUDA budget.
+        if not cards or vk_card["vendor"] != "NVIDIA":
+            cards.append(vk_card)
     elif vk and vk.get("type") == "integrated":
         integrated = re.sub(r"^Microsoft Direct3D12 \((.+)\)$", r"\1", vk.get("name") or "")
     return {"ram": mem.get("total") or 0, "ram_avail": mem.get("available") or 0,
             "ram_gbs": ram_gbs, "cpu_gbs": cpu_gbs, "cards": cards, "integrated": integrated,
+            "vulkan_card": vk_card,
             "disk": disk, "disk_gbs": DISK_GBS.get(disk, DISK_GBS[None]),
             "cpu": (hw.get("cpu") or {}).get("name"),
             "cores": (hw.get("cpu") or {}).get("physical_cores") or (hw.get("cpu") or {}).get("logical_cores")}
@@ -366,7 +375,15 @@ def estimate(entry, machine, backend):
     cpu_bw = ram_gbs * CPU_EFF / slow
     cpu_fixed = g["layers"] * fam["cpu_ms"] / 1000 * slow
     total = g["resident"] + g["experts"]
-    cards = [c for c in machine.get("cards") or [] if c.get("vram")]
+    cards = machine.get("cards") or []
+    if backend == "cuda":
+        # The setup inventory includes non-CUDA cards. Hand-built estimates
+        # without vendor metadata already supply the backend's own cards.
+        cards = [c for c in cards if c.get("vendor", "NVIDIA") == "NVIDIA"]
+    elif backend == "vulkan":
+        # Vulkan opens one device. An integrated device uses system RAM.
+        cards = [machine["vulkan_card"]] if "vulkan_card" in machine else cards[:1]
+    cards = [c for c in cards if c and c.get("vram")]
     if backend in ("cuda", "vulkan") and cards:
         vram = sum(c["vram"] for c in cards) - VRAM_KEEP * len(cards)
         gbs = min(c.get("gbs") or card_gbs(c.get("name"), c["vram"]) or 300.0 for c in cards) * GB

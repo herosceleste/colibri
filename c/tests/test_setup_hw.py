@@ -514,6 +514,7 @@ class VulkanParsing(unittest.TestCase):
         self.assertIs(pick([cpu] * 8 + [first], {"COLI_VK_DEV": "8"}), cpu)   # it reads eight
         with mock.patch.dict(os.environ, {"COLI_VK_DEV": "1"}):
             self.assertIs(pick(devices), second)                        # default: the process's
+            self.assertIs(setup_hw.gpu_summary({"devices": devices}, [])["vulkan"], second)
 
     def test_user_driver_manifests(self):
         with tempfile.TemporaryDirectory() as home:

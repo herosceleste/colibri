@@ -926,7 +926,7 @@ def gpu_summary(vulkan, nvidia):
     """What the setup acts on: the Vulkan device the engine would pick (when it
     is a usable GPU) and the NVIDIA cards."""
     devices = vulkan.get("devices", []) if vulkan else []
-    best = best_vulkan_device(devices)
+    best = engine_vulkan_device(devices)
     usable = best if best is not None and vulkan_usable(best) else None
     return {"vulkan": usable, "vulkan_icd": vulkan.get("icd") if vulkan else None,
             "nvidia": nvidia, "has_gpu": bool(usable or nvidia)}

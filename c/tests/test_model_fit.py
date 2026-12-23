@@ -163,6 +163,30 @@ def pick(where, backend, disk_gb=4000):
 class ThePick(unittest.TestCase):
     """The model each kind of machine gets first, from the catalog's measured geometry."""
 
+    def test_cuda_and_vulkan_budget_only_their_own_devices(self):
+        nv = {"name": "NVIDIA GeForce RTX 3070", "total_bytes": 8 * 2**30}
+        amd = {"name": "AMD Radeon RX 7900 XTX", "vendor": "AMD", "type": "discrete",
+               "device_local_bytes": 24 * 2**30}
+
+        def fit(cards, vk):
+            return model_fit.machine_from_hw({"memory": {"total": 32 * GB},
+                                              "gpu": {"nvidia": cards, "vulkan": vk}}, 40, "nvme")
+
+        mixed = fit([nv], amd)
+        self.assertEqual(pick(mixed, "cuda"), pick(fit([nv], None), "cuda"))
+        self.assertEqual(model_fit.estimate(Q36, mixed, "cuda")["tier"], "hybrid")
+        self.assertEqual(model_fit.estimate(Q36, mixed, "vulkan"),
+                         model_fit.estimate(Q36, fit([], amd), "vulkan"))
+        vk = dict(amd, vendor="NVIDIA", name=nv["name"], device_local_bytes=nv["total_bytes"])
+        alias = fit([nv], dict(vk, name="GeForce RTX 3070"))
+        self.assertEqual(model_fit.estimate(Q36, alias, "cuda"),
+                         model_fit.estimate(Q36, mixed, "cuda"))
+        dual = fit([nv, dict(nv, name="RTX 4090", total_bytes=24 * 2**30)], vk)
+        self.assertEqual(model_fit.estimate(Q36, dual, "vulkan")["tier"], "hybrid")
+        self.assertEqual(model_fit.estimate(Q36, dual, "cuda")["tier"], "gpu")
+        integrated = fit([nv], {"type": "integrated", "name": "AMD Radeon 780M Graphics"})
+        self.assertEqual(model_fit.estimate(Q36, integrated, "vulkan")["tier"], "ram")
+
     def test_a_laptop_with_8_gb_and_no_card(self):
         self.assertEqual(pick(machine(8, 25), "cpu")[0], "inkling2-mini-iq2")
 
