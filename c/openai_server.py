@@ -9329,10 +9329,22 @@ class APIHandler(BaseHTTPRequestHandler):
         if not self.server.api_key:
             return True
         import hmac
-        if hmac.compare_digest(self.headers.get("Authorization", ""),
-                               f"Bearer {self.server.api_key}"):
-            return True
-        return hmac.compare_digest(self.headers.get("x-api-key", ""), self.server.api_key)
+
+        def header_bytes(name):
+            # http.server reads headers as Latin-1. Clients send either UTF-8
+            # bytes (curl) or Latin-1 strings (http.client). Compare bytes so
+            # even an incorrect non-ASCII credential gives a normal 401.
+            value = self.headers.get(name, "")
+            raw = value.encode("latin-1")
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return value.encode("utf-8")
+            return raw
+
+        key = self.server.api_key.encode("utf-8")
+        return (hmac.compare_digest(header_bytes("Authorization"), b"Bearer " + key) or
+                hmac.compare_digest(header_bytes("x-api-key"), key))
 
     def require_auth(self):
         if not self._is_authed():

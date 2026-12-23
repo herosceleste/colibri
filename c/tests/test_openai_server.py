@@ -5980,6 +5980,22 @@ class KeepAliveFramingTest(unittest.TestCase):
         self.assertEqual(status, 200, "the 401's unread body desynchronised the connection")
         self.assertEqual(json.loads(payload)["object"], "chat.completion")
 
+    def test_accented_api_keys_on_both_headers(self):
+        conn = self._conn(self._server(api_key="clé"))
+        for header, prefix in (("Authorization", "Bearer "), ("x-api-key", "")):
+            for value, expected in (("clè", 401), ("cle", 401), ("clé", 200), ("clé".encode(), 200)):
+                with self.subTest(header=header, value=value):
+                    token = prefix.encode() + value if isinstance(value, bytes) else prefix + value
+                    status, _ = self._post(conn, headers={header: token})
+                    self.assertEqual(status, expected)
+
+    def test_accented_header_with_ascii_key_is_unauthorized(self):
+        conn = self._conn(self._server(api_key="secret"))
+        for headers in ({"Authorization": "Bearer sécret"}, {"x-api-key": "sécret"}):
+            status, body = self._post(conn, headers=headers)
+            self.assertEqual(status, 401)
+            self.assertEqual(json.loads(body)["error"]["code"], "invalid_api_key")
+
     def test_unknown_model_does_not_desync_the_next_request(self):
         server = self._server()
         conn = self._conn(server)
