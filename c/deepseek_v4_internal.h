@@ -11,6 +11,9 @@
 #include "tensor.h"
 #include "expert_store.h"
 #include "expert_store_registry.h"
+
+void coli_v4_route_observe(ColiExpertStore *store, int layer,
+                           const int *ids, const float *gates, int k);
 #include "native_quant.h"
 #include "native_quant_batch.h"
 #include "native_quant_dual.h"

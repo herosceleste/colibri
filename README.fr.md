@@ -842,6 +842,7 @@ contrôlé vaut plus ici qu'un chiffre rapide sans explication.
 
 | sujet | document |
 |---|---|
+| Prélecture expérimentale des experts avec NESM NEXT GEN MycNA | [nesm.md](docs/nesm.md) |
 | L'installation en une étape et l'installation à la main, toutes plateformes | [quickstart.md](docs/quickstart.md) |
 | Installer via un assistant IA, et le serveur MCP | [AI_SETUP.md](docs/AI_SETUP.md), [MCP_SERVER.md](docs/MCP_SERVER.md) |
 | L'API : OpenAI, Anthropic, outils, slots KV | [api.md](docs/api.md) |

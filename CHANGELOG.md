@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Optional [NESM NEXT GEN MycNA](docs/nesm.md) next-layer expert prefetch.
+  Compile a local routing trace with `coli nesm` and opt in with `COLI_NESM_PLAN`.
+
 ## [2.4.0] - 2026-12-06
 
 ### Added

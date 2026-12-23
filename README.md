@@ -811,6 +811,7 @@ well-controlled failure is worth more here than an unexplained fast number.
 
 | topic | doc |
 |---|---|
+| Experimental NESM NEXT GEN MycNA expert prefetch (guide in French) | [nesm.md](docs/nesm.md) |
 | The one-step setup and the manual install, every platform | [quickstart.md](docs/quickstart.md) |
 | Setting up through an AI assistant, and the MCP server | [AI_SETUP.md](docs/AI_SETUP.md), [MCP_SERVER.md](docs/MCP_SERVER.md) |
 | The API: OpenAI, Anthropic, tools, KV slots | [api.md](docs/api.md) |

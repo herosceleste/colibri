@@ -79,6 +79,7 @@ static int qwen38_max_ctx(void) {
 #include "quant.h"
 #undef matmul
 #undef matmul_q
+#include "nesm_plan.h"
 #include "route_trace.h"             /* shared ROUTE_TRACE + .coli_usage contract */
 #include "serve_codec.h"             /* shared SUBMIT/STOP/CANCEL framing */
 #include "pin_pool.h"                /* piu scatti annidati dello stato */
@@ -979,6 +980,7 @@ static char *q38_state_path(const char *snap, const char *env, const char *name)
  * detached, just like the other range-native engines. */
 static int64_t q38_telemetry_init(const char *snap, const Model *m) {
     rt_init("qwen38", m->c.layers, m->c.experts);
+    nesm_start(getenv("COLI_NESM_PLAN"), "qwen38", m->c.layers, m->c.experts);
     if (!m->mtp) rt_drop_row(m->c.layers);
     char *usage = q38_state_path(snap, "COLI_USAGE", ".coli_usage");
     snprintf(g_q38_usage, sizeof g_q38_usage, "%s", usage);

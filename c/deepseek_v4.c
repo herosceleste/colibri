@@ -6392,7 +6392,7 @@ static int moe_token_pipeline(float *output,
                               const ColiDeepSeekV4LayerWeights *weights,
                               const ColiDeepSeekV4Config *config,
                               ColiExpertStore *store,
-                              const float *input, int token) {
+                              const float *input, int token, int single) {
     moe_reason_clear();
 #ifdef COLI_V4_EXPERIMENTAL_BLOCK_OTHER_PROFILE
     double profile_moe_began = coli_v4_block_profile_now();
@@ -6498,6 +6498,8 @@ static int moe_token_pipeline(float *output,
     if (!result && selected != topk)
         result = moe_fail("layer %d: routing selected %d experts, wanted %d",
                           weights->plan.layer, selected, topk);
+    if (!result && single)
+        coli_v4_route_observe(store, weights->plan.layer, indices, route_weights, topk);
 #if (defined(COLI_VULKAN) || defined(COLI_CUDA)) && defined(COLI_V4_EXPERIMENTAL_DUAL_EXPERT_LOADER)
     /* the Vulkan tier first: what it takes is never read from the store */
     V4VkToken vk_step;
@@ -7212,7 +7214,7 @@ static int block_token_pipeline(float *output_hc,
     DP_MARK(dp_hc);
     if (!result) stage = "MoE";
     if (!result) result = moe_token_pipeline(branch, weights, config, experts,
-                                             normalized, token);
+                                             normalized, token, 1);
     DP_MARK(dp_moe);
     if (!result) stage = "FFN hyper-connection post";
     if (!result) result = coli_v4_hc_post_team(output_hc, branch, residual,
@@ -7812,7 +7814,7 @@ int coli_v4_moe_routed(float *routed, const ColiDeepSeekV4LayerWeights *weights,
     else
         for (int item = 0; !result && item < rows; item++)
             result = moe_token_pipeline(routed + (size_t)item * d, weights, config, store,
-                                        inputs + (size_t)item * d, tokens[item]);
+                                        inputs + (size_t)item * d, tokens[item], rows == 1);
     v4_moe_routed_only = 0;
     if (!result) return 0;
     if (moe_reason()[0])
@@ -7933,7 +7935,7 @@ int coli_v4_block_window_batch_ref(
         for (int item = 0; !result && item < batch; item++)
             result = moe_token_pipeline(
                 ffn_branch + (size_t)item * d, weights, config, experts,
-                ffn_normalized + (size_t)item * d, tokens[item]);
+                ffn_normalized + (size_t)item * d, tokens[item], batch == 1);
     V4_BLOCK_PROF_MARK(prof_moe);
     if (!result) phase = "FFN hyper-connection post";
     int gpu_hc3 = 0;
@@ -8044,7 +8046,7 @@ int coli_v4_block_window_rows_ref(
         for (int item = 0; !result && item < batch; item++)
             result = moe_token_pipeline(
                 ffn_branch + (size_t)item * d, weights, config, experts,
-                ffn_normalized + (size_t)item * d, tokens[item]);
+                ffn_normalized + (size_t)item * d, tokens[item], batch == 1);
     if (!result) phase = "FFN hyper-connection post";
     for (int item = 0; !result && item < batch; item++) {
         result = coli_v4_hc_post(
@@ -9484,11 +9486,28 @@ failed:
  * one reader, one writer for every engine. Included inside THIS unit only:
  * the amalgam builds one object per COLI_V4_UNIT_*, and the shared header's
  * statics must have a single owner, which is the unit that loads, counts
- * (lookup_hot) and saves the history. The router runs in other units, so V4
- * does not emit per-row ROUTE_TRACE lines; if the stream is enabled the
- * banner says so below at store creation. */
+ * (lookup_hot) and saves the history. The hybrid block forwards single-row
+ * host selections here, before any device or I/O reordering. */
 #include "route_trace.h"
+#include "nesm_plan.h"
 
+static ColiExpertStore *v4_observed_store;
+
+void coli_v4_route_observe(ColiExpertStore *store, int layer,
+                           const int *ids, const float *gates, int k) {
+    if (!store || store != v4_observed_store) return;
+    if (rt_tracing()) {
+        rt_trace(layer, 0, ids, gates, k);
+        rt_trace_end();
+    }
+    if (nesm_plan && store->ops->prefetch) {
+        int hints[NESM_MAX_HINTS];
+        int n = nesm_step(nesm_plan, layer, ids, k, 1, hints);
+        ColiExpertKey keys[NESM_MAX_HINTS];
+        for (int i = 0; i < n; i++) keys[i] = (ColiExpertKey){layer + 1, hints[i]};
+        if (n) store->ops->prefetch(store, keys, (size_t)n);
+    }
+}
 
 #ifdef COLI_V4_EXPERIMENTAL_PREFETCH_BATCH
 int coli_st_prefetch_many(
@@ -11630,6 +11649,10 @@ int coli_v4_expert_store_read_private(ColiExpertStore *store, ColiExpertKey key,
 #endif
 
 static void destroy_hot(ColiExpertStore *store) {
+    if (store == v4_observed_store) {
+        v4_observed_store = NULL;
+        nesm_finish();
+    }
     pthread_mutex_lock(&hot_policies_mutex);
     V4HotPolicy **link = &hot_policies;
     while (*link && (*link)->store != store) link = &(*link)->next;
@@ -11838,10 +11861,8 @@ int COLI_V4_ROWS16_STORE_OPEN(
     if (!policy->repin_interval) policy->repin_interval = 1;
     const char *autopin = getenv("COLI_V4_AUTOPIN");
     rt_init("deepseek_v4", state->layers, state->experts_per_layer);
-    if (rt_tracing())
-        fprintf(stderr, "[ROUTE_TRACE] note: deepseek_v4 keeps the expert "
-                "history here, but per-row routing traces are not wired in "
-                "this engine — the stream will hold no rows\n");
+    nesm_start(getenv("COLI_NESM_PLAN"), "deepseek_v4", state->layers, state->experts_per_layer);
+    if (nesm_plan || rt_tracing()) v4_observed_store = *output;
     if (!autopin || atoi(autopin) != 0) {
         policy->history_total = hot_usage_load(policy, state,
                                                 options->model_dir);

@@ -128,6 +128,7 @@
 #endif
 #include "omp_tune.h"
 #include "coli_env.h"
+#include "nesm_shards.h"
 #include "route_trace.h"
 #include "vk_tier.h"       /* the shared Vulkan routed-expert tier (COLI_VULKAN=1; stubs without VK=1) */
 #include "xtier.h"         /* that tier on the CUDA device too (cu_tier.h): XT(f) */
@@ -2920,6 +2921,13 @@ static void k3_moe_route(Model *m, Moe *o, int li, float *sco, int C, int *idxs,
         keff[t]=Kt;
         rt_route(li,t,idx,wsel,Kt);        /* traces and counts, one call */
     }
+    rt_trace_end();
+    if (nesm_plan && C == 1) {
+        static const char *const parts[] = {"w1.weight", "w2.weight", "w3.weight",
+            "w1.weight_packed", "w2.weight_packed", "w3.weight_packed"};
+        nesm_shard_hints(&m->S, li, idxs, keff[0], m->pfx,
+                         "%smodel.layers.%d.block_sparse_moe.experts.%d", parts, 6);
+    }
 }
 
 /* The routed experts of C rows in the latent: u[C][LT] (zeroed by the caller) gets
@@ -4834,6 +4842,7 @@ int main(int argc, char **argv){
     Model m;
     model_init(&m,snap,nlayers);
     rt_init("kimi_k3",m.c.n_layers,m.c.n_experts);   /* counters, identity, ROUTE_TRACE */
+    nesm_start(getenv("COLI_NESM_PLAN"), "kimi_k3", m.c.n_layers, m.c.n_experts);
     /* A layer with no counter row is a layer that cannot be credited: dense layers do not
      * route, and K3 has no MTP row. Without this a history record naming one of them is
      * silently absorbed and written back out. See docs/routing-telemetry.md. */

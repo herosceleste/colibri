@@ -77,6 +77,8 @@
 #include "json.h"
 #define ST_GGUF   /* a gguf_import folder reads as the checkpoint (st_gguf.h) */
 #include "st.h"
+#include "route_trace.h"
+#include "nesm_shards.h"
 #include "ggml_view.h"
 #include "coli_env.h"
 #include "quant.h"
@@ -101,7 +103,6 @@ static ExpertLedger g_v41_el;   /* the look-ahead's ledger (v41_ledger), off unt
 #ifdef COLI_VULKAN
 #include "backend_vulkan.h"
 #include "vk_tier.h"
-#include "route_trace.h"   /* the tier's expert history (.coli_usage), kept while it is on */
 #include "vk_chain.h"      /* vkc_fit: how many layers the dense chain places (a partial chain) */
 /* 1 once COLI_VULKAN=1 opened a device, after the weights load (a VK=1 build). */
 static int g_vk_ready = 0;
@@ -117,7 +118,6 @@ static int g_v41_dho_try;   /* the fit runs where the trunk may live on the devi
 #ifdef COLI_CUDA
 #include "backend_cuda.h"
 #include "cu_dense.h"      /* a GGUF's dense matrices on the tier's device, a matrix at a time */
-#include "route_trace.h"   /* the tier's expert history (.coli_usage), kept while it is on */
 static int g_v41_cu = 0;   /* COLI_CUDA=1 and the device opened for the tier (v41_cu_tier_start) */
 static size_t g_v41_cud;   /* the room the dense matrices take there (cud_open) */
 #endif
@@ -4307,6 +4307,10 @@ static void moe_run_at(Model *m, Layer *l, LCache *cache, const char *kind, int 
             moe_gate(m, l, E, topk, scores + (size_t)r * E,
                      chosen + r * topk, weights + r * topk);
         free(scores);
+        if (nesm_plan && n == 1 && !m->gguf && !strcmp(kind, "layers")) {
+            static const char *const parts[] = {"w1.weight", "w2.weight", "w3.weight"};
+            nesm_shard_hints(&m->S, layer, chosen, topk, "layers", "%s.%d.ffn.experts.%d", parts, 3);
+        }
         if (g_pf_on == 1 && n == 1 && !strcmp(kind, "layers")) prefetch_score(layer, chosen, topk);
         PH_MARK(PH_GATE);
 #if defined(COLI_VULKAN) || defined(COLI_CUDA)
@@ -4320,6 +4324,10 @@ static void moe_run_at(Model *m, Layer *l, LCache *cache, const char *kind, int 
             continue;
         }
 #endif
+        if (rt_tracing() && !strcmp(kind, "layers")) {
+            for (int r = 0; r < rows; r++) rt_trace(layer, r, chosen + r * topk, weights + r * topk, topk);
+            rt_trace_end();
+        }
 
         int draws = rows * topk;
 #ifdef V41_CLUSTER
@@ -7546,6 +7554,8 @@ int main(int argc, char **argv) {
     }
 #endif
 
+    rt_trace_open();
+    nesm_start(getenv("COLI_NESM_PLAN"), "deepseek_v41", c->n_layers, c->n_routed);
     if (getenv("SERVE") && atoi(getenv("SERVE"))) {
         char path[1024];
         snprintf(path, sizeof(path), "%s/tokenizer.json", snap);

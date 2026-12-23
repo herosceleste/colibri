@@ -3531,6 +3531,9 @@ tests/test_v4_serve_framing$(EXE): tests/test_v4_serve_framing.c sse41_kernels.h
 
 endif
 
+tests/test_nesm_plan$(EXE): tests/test_nesm_plan.c nesm_plan.h
+	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS)
+
 tests/test_route_trace$(EXE): tests/test_route_trace.c
 	$(CC) $(CFLAGS) $< -o $@ $(LDFLAGS)
 
@@ -4082,7 +4085,7 @@ install: colibri-tui$(EXE) colibri$(EXE) glm53$(EXE) inkling$(EXE) kimi_k3$(EXE)
 	$(INSTALL) -m 644 family_registry.py resource_plan.py doctor.py autotune.py \
 		openai_server.py cluster.py v4_dsml.py v41_dsml.py version.py \
 		image_engine.py audio_dmel.py compaction.py term_image.py setup_flow.py setup_hw.py setup_catalog.py \
-		setup_download.py mcp_server.py power.py model_fit.py $(DESTDIR)$(LIBEXECDIR)/
+		setup_download.py mcp_server.py power.py model_fit.py nesm.py $(DESTDIR)$(LIBEXECDIR)/
 	$(INSTALL) -m 644 tools/*.py tools/iq3xxs_grid.json $(DESTDIR)$(LIBEXECDIR)/tools/
 	$(INSTALL) -d $(DESTDIR)$(LIBEXECDIR)/ui
 	$(INSTALL) -m 644 ../ui/*.py ../ui/index.html $(DESTDIR)$(LIBEXECDIR)/ui/

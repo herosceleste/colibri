@@ -42,6 +42,7 @@
 #include <omp.h>
 #endif
 #include "omp_tune.h"
+#include "nesm_shards.h"
 #include "route_trace.h"
 #include "kv_prefix.h"
 #include "park.h"   /* a short request keeps the conversation aside (COLI_PARK) */
@@ -2140,6 +2141,7 @@ static void model_init_range(Model *m, const char *snap, int cap, int bits,
     /* usage counters; seeded from a previous run's history when present */
     if (init_telemetry) {
         rt_init("inkling", c->n_layers, E);
+        nesm_start(getenv("COLI_NESM_PLAN"), "inkling", c->n_layers, c->n_experts);
         for (int i = 0; i < c->n_layers; i++) if (!c->sparse[i]) rt_drop_row(i);
         rt_drop_row(c->n_layers);                 /* inkling has no MTP row */
         m->eusage = rt_counts_all();              /* alias: the bump sites stay as they are */
@@ -3517,6 +3519,15 @@ static void moe_ex(Model *m, Layer *l, int layer, float *x, int S, float *out, c
                 if (cum >= g_topp * tot) { keff[s] = kk+1; break; } }
         }
         keff_sum += keff[s];
+    }
+    if (rt_tracing()) {
+        for (int t = 0; t < S; t++)
+            rt_trace(layer, t, idx + (int64_t)t*K, wgt + (int64_t)t*(K+ns), keff[t]);
+        rt_trace_end();
+    }
+    if (nesm_plan && S == 1 && m->gx_t) {
+        static const char *const parts[] = {"gate_proj", "up_proj", "down_proj"};
+        nesm_shard_hints(&m->S, layer, idx, keff[0], ink_lpfx(m), "%s.%d.mlp.experts.%d", parts, 3);
     }
     m->ereq += (int64_t)S * K;
     m->euse += keff_sum;

@@ -210,3 +210,9 @@ c/qwen36_tiny_mtp*/
 c/qwen4_moe_tiny/
 c/tests/qwen4_moe_layers
 c/tests/qwen4_moe_layers.exe
+
+# Local routing observations, learned predictions and metrics
+*.nesm.trace
+nesm.plan
+nesm.start
+nesm.json

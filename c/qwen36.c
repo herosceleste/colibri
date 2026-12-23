@@ -89,6 +89,7 @@ static int qwen36_max_ctx(void) {
 #include "coli_env.h"
 #include "qwen36_tier.h"   /* optional CUDA VRAM expert tier */
 #include "vk_tier.h"       /* optional Vulkan routed-expert tier (COLI_VULKAN=1; stubs without VK=1) */
+#include "nesm_plan.h"
 #include "route_trace.h"   /* the tier's expert history (.coli_usage), kept only while the tier is on */
 #include "draft_vocab.h"   /* the tokens the MTP head scores for a draft (Q36_MTP_VOCAB) */
 #include "expert_ffn.h"    /* routed experts: planar int4 kernel + layer runner */
@@ -5728,11 +5729,13 @@ static void *qwen_global_allocate(void *context, size_t index) {
     Model *m = context; Slot *s = &m->global_slots[index];
     return qwen_slot_storage(m, s) ? s : NULL;
 }
+#endif
 /* Ask the kernel to start reading an expert into the page cache (F_RDADVISE
  * on macOS). Advisory only: the pread that follows returns the same bytes
  * whether or not the readahead has finished, but misses announced together
  * are read by the SSD in parallel instead of one pread at a time. */
 static void qwen_expert_advise(Model *m, int layer, int eid) {
+#ifdef QWEN36_METAL_GRAPH
     if (layer == m->c.n_layers && m->mtp) {
         char nm[160], qs[160];
         snprintf(nm, sizeof nm, "mtp.layers.0.mlp.experts.%d.merged_weight", eid);
@@ -5748,6 +5751,7 @@ static void qwen_expert_advise(Model *m, int layer, int eid) {
         posix_fadvise(m->expert_file.fd, (off_t)offset, (off_t)h->record_bytes, POSIX_FADV_WILLNEED);
         return;
     }
+#endif
     if (g_gguf) {   /* the expert's rows in the layer's three tensors (load_expert_merged), or its packed slot */
         if (layer < 0 || layer >= m->c.n_layers || eid < 0 || eid >= m->c.n_experts) return;
         const GqExp *x = &m->gqx[layer];
@@ -5764,6 +5768,7 @@ static void qwen_expert_advise(Model *m, int layer, int eid) {
     snprintf(qsnm, sizeof qsnm, "model.layers.%d.mlp.experts.%d.qs", la, eid);
     st_prefetch(&m->S, nm); st_prefetch(&m->S, qsnm);
 }
+#ifdef QWEN36_METAL_GRAPH
 /* QWEN36_PREFETCH=1 (qwen_prefetch_open): a decode step copies the next
  * layer's guesses (the ones qg_advise_ahead announces) while this layer
  * computes, on two serial queues of their own, into eight slots beside the
@@ -7678,6 +7683,7 @@ static void moe_ex(Model *m, Layer *l, int layer, float *x, int S, float *out,
                 for (int kk = 0; kk < K; kk++) freq_l[idx[kk]]++;
             }
             if (use_vk && m->vk_hist) rt_count(layer, idx, K);
+            if (rt_tracing()) rt_trace(layer, s, idx, xval + (int64_t)s*K, K);
         }
     }
     for (int s = par_route ? S : 0; s < S; s++) {
@@ -7762,6 +7768,13 @@ static void moe_ex(Model *m, Layer *l, int layer, float *x, int S, float *out,
             for (int kk = 0; kk < K; kk++) if (idx[kk] >= 0) freq_l[idx[kk]]++;
         }
         if (rp_cnt) for (int kk = 0; kk < K; kk++) if (idx[kk] >= 0) rp_cnt[idx[kk]]++;
+        if (rt_tracing()) rt_trace(layer, s, idx, val, K);
+        if (nesm_plan && S == 1) {
+            int hints[NESM_MAX_HINTS];
+            int eligible = !use_qq && layer + 1 < c->n_layers && !q36_dense_l(c, layer + 1);
+            int n = nesm_step(nesm_plan, layer, idx, K, eligible, hints);
+            for (int j = 0; j < n; j++) qwen_expert_advise(m, layer + 1, hints[j]);
+        }
         const float *xs = x + (int64_t)s*D;
         if (use_qq) {
             /* A failed expert is fatal: once the container owns the routed
@@ -7840,6 +7853,7 @@ static void moe_ex(Model *m, Layer *l, int layer, float *x, int S, float *out,
             }
         }
     }
+    rt_trace_end();
     if (rp_cnt) { qt_replan(layer, rp_cnt, prefill_replan_cap()); free(rp_cnt); }   /* this layer's swaps upload while the next layers compute */
     if (use_xf) { moe_xf_run(m, layer, x, S, out, xidx, xval); free(xidx); free(xval); }
     if (use_vk) { moe_vk_run(m, l, layer, x, S, out, xidx, xval, routed_only); free(xidx); free(xval); }
@@ -13252,6 +13266,10 @@ int main(int argc, char **argv) {
         dev = dev || g_vk_ready;
 #endif
         if (!dev && !QWEN_GRAPH(&m)) q36_trunk_q8_interleave(&m);   /* the Metal graph reads the rows as they are */
+    }
+    if (m.c.n_experts > 0) {
+        rt_trace_open();
+        nesm_start(getenv("COLI_NESM_PLAN"), "qwen36", m.c.n_layers, m.c.n_experts);
     }
     /* coli serve mode: speak the gateway wire protocol instead of argv
      * generation. AFTER the tier init: serve sessions ride the VRAM experts

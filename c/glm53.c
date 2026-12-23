@@ -111,6 +111,7 @@ static size_t g_g53_cud;    /* the room the dense matrices take there (cud_open)
 #include "coli_env.h"
 #include "coli_team_pin.h"  /* COLI_TEAM_PIN: a decode's team pinned one a core, a prompt's free */
 #include "serve_poll.h"          /* CANCEL a meta' turno (#1332) */
+#include "nesm_shards.h"
 #include "route_trace.h"
 #include "expert_ledger.h"   /* G53_LOOKAHEAD: which experts to read ahead, by measured precision */
 #include "decode_batch.h"   /* coli_submit_ext, coli_logprob_tail: canale logprobs */
@@ -158,6 +159,7 @@ static char g_glm53_usage[2100];
  * global stream/counter set, so range-native Segment loads stay detached. */
 static void glm53_telemetry_init(const char *snap, const Cfg *c) {
     rt_init("glm53", c->n_layers, c->n_experts);
+    nesm_start(getenv("COLI_NESM_PLAN"), "glm53", c->n_layers, c->n_experts);
     for (int i = 0; i < c->first_dense; i++) rt_drop_row(i);
     rt_drop_row(c->n_layers);                    /* inclusive extra row; no routed MTP here */
 
@@ -3942,6 +3944,10 @@ static void ffn_layer_ex(GModel *m, const GLayer *l, int index, const float *x,
         rt_route(index, t, mine, mine_w, topk);
     }
     rt_trace_end();
+    if (nesm_plan && tokens == 1) {
+        static const char *const parts[] = {"gate_proj.weight", "up_proj.weight", "down_proj.weight"};
+        nesm_shard_hints(&m->S, index, chosen, topk, m->prefix, "%slayers.%d.mlp.experts.%d", parts, 3);
+    }
     free(scores);
 
     /* --- secondo e terzo tempo, a blocchi che stanno in cache ---

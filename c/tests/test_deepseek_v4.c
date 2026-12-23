@@ -1609,6 +1609,41 @@ static int prewarm_resident(ColiExpertStore *store, int layers, int experts) {
     return resident;
 }
 
+/* A next-layer hint reaches the store but never requests or occupies a slot. */
+static int test_nesm_prefetch(void) {
+    char dir[] = "colibri-v4-nesm-XXXXXX", weights[256], plan[256], error[256];
+    if (!mkdtemp(dir)) return 1;
+    snprintf(weights, sizeof weights, "%s/model.safetensors", dir);
+    snprintf(plan, sizeof plan, "%s/nesm.plan", dir);
+    int failed = 1;
+    if (write_fixture_layers(weights, 2, 8)) goto out;
+    FILE *f = fopen(plan, "w");
+    if (!f) goto out;
+    fputs("NESM1 deepseek_v4 2 8 1 1\n0 4 1 7\n", f);
+    if (fclose(f)) goto out;
+    setenv("COLI_NESM_PLAN", plan, 1);
+    setenv("COLI_V4_AUTOPIN", "0", 1);
+    setenv("COLI_V4_SAVE_USAGE", "0", 1);
+    unsetenv("COLI_V4_PREWARM");
+    ColiDeepSeekV4ExpertStoreOptions options = {dir, 2, 8, 16 * 51, -1, 0, 0, 0};
+    ColiExpertStore *store = NULL;
+    int result = coli_deepseek_v4_expert_store_open(&options, &store, error, sizeof error);
+    unsetenv("COLI_NESM_PLAN");
+    if (result) goto out;
+    int ids[] = {4, 7};
+    float weight = 1;
+    coli_v4_route_observe(store, 0, ids, &weight, 1);
+    coli_v4_route_observe(store, 1, ids + 1, &weight, 1);
+    ColiExpertStoreStats stats;
+    store->ops->stats(store, &stats);
+    failed = stats.prefetched != 1 || stats.requests || prewarm_resident(store, 2, 8);
+    store->ops->destroy(store);
+out:
+    unlink(plan);
+    unlink(weights);
+    return rmdir(dir) != 0 || failed;
+}
+
 /* #2109: the cache filled before the first request. With slots for every expert,
  * all are read and none counts as a request; with fewer, each layer's most used
  * in the history and no never-used one, and the history saved afterwards is the
@@ -2958,6 +2993,10 @@ int main(int argc, char **argv) {
     }
     if (test_expert_store_slab_shift() != 0) {
         fprintf(stderr, "FAIL: test_expert_store_slab_shift\n");
+        return 1;
+    }
+    if (test_nesm_prefetch()) {
+        fprintf(stderr, "NESM expert store prefetch failed\n");
         return 1;
     }
     if (test_expert_store_prewarm() != 0) {

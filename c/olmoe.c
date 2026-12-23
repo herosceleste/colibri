@@ -52,6 +52,7 @@
 #endif
 #include "omp_tune.h"
 #include "coli_env.h"
+#include "nesm_shards.h"
 #include "route_trace.h"                    /* shared routing telemetry (#700) */
 #include "kv_prefix.h"
 #include "park.h"      /* a short request keeps the conversation aside (COLI_PARK) */
@@ -948,6 +949,7 @@ static void model_init_range(Model *m, const char *snap, int cap, int bits,
     /* IMPROVEMENT 2: frequency heatmap for hot expert pinning */
     if (init_telemetry) {
         rt_init("olmoe", c->n_layers, c->n_experts);
+        nesm_start(getenv("COLI_NESM_PLAN"), "olmoe", c->n_layers, c->n_experts);
         rt_drop_row(c->n_layers);                 /* every layer routes; no MTP row */
         m->freq = rt_counts_all();                /* read sites keep their shape */
         const char *up = getenv("COLI_USAGE");    /* optional history seed */
@@ -2011,6 +2013,10 @@ static void moe_routed(Model *m, int layer, float *x, int S, float *logits, floa
         moe_route_row(m, layer, s, logits + (int64_t)s*E, idx, val);
         const float *xs = x + (int64_t)s*D;
         ColiExpertView pre[64];
+        if (nesm_plan) {
+            static const char *const parts[] = {"merged_weight", "qs", "gate_proj.weight", "up_proj.weight", "down_proj.weight"};
+            nesm_shard_hints(&m->S, layer, idx, K, "model", "%s.layers.%d.mlp.experts.%d", parts, 5);
+        }
         int par = par_ok && olmoe_acquire_parallel(m, &store, layer, idx, K, pre);
         for (int kk = 0; kk < K; kk++) {
             ColiExpertView view;

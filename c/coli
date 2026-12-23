@@ -4457,6 +4457,20 @@ def main():
     ap=argparse.ArgumentParser(prog="coli", parents=[common], description="colibri — run GLM-5.2 locally")
     ap.add_argument("--version", action="version", version=f"colibri {_version}")
     sub=ap.add_subparsers(dest="cmd")
+    from pathlib import Path
+    pn = sub.add_parser("nesm", help="compile next-layer expert hints")
+    pn.add_argument("--model", default=argparse.SUPPRESS, help="local MoE model directory")
+    pn.add_argument("--trace", type=Path, required=True, help="local ROUTE_TRACE file")
+    pn.add_argument("--out", type=Path, required=True, help="new directory for plan, history and metrics")
+    pn.add_argument("--engine", help="family id, inferred with --model")
+    pn.add_argument("--layers", type=int, help="number of backbone layers")
+    pn.add_argument("--experts", type=int, help="number of routed experts per layer")
+    pn.add_argument("--budget", type=int, choices=range(1, 5), default=1, help="maximum guesses per layer")
+    pn.add_argument("--predictor", choices=("mycna", "transition", "frequency"), default="mycna")
+    pn.add_argument("--steps", type=int, default=200, help="MycNA training steps")
+    pn.add_argument("--seed", type=int, default=0, help="local training seed")
+
+
     sub.add_parser("build", parents=[common]); sub.add_parser("info", parents=[common])
     pp=sub.add_parser("plan",parents=[common])
     pp.add_argument("--json",action="store_true")
@@ -4664,6 +4678,9 @@ def main():
         help="int4 scale group size: 64 (default, group-scaled quality) or 0 (legacy per-row)")
     pc.add_argument("--no-mtp",action="store_true",help="skip the MTP head (no speculative drafts)")
     a=ap.parse_args()
+    if a.cmd == "nesm":
+        import nesm
+        return nesm.run(a)
     handler={"build":cmd_build,"info":cmd_info,"plan":cmd_plan,"mirror":cmd_mirror,
              "doctor":cmd_doctor,"tune":cmd_tune,
              "run":cmd_run,"chat":cmd_chat,"tui":cmd_tui,"serve":cmd_serve,"stop":cmd_stop,"bench":cmd_bench,

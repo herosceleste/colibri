@@ -2606,6 +2606,14 @@ static void q38_prefetch_experts(Model *m,int layer,const int *experts,int count
     }
 }
 
+static void q38_nesm(Model *m, int layer, const int *ids, int k) {
+    int hints[NESM_MAX_HINTS];
+    int eligible = m->expert_prefetch && layer + 1 < m->c.layers &&
+                   q38_layer_int4(m, layer + 1) && m->cache[layer + 1].by_expert;
+    int n = nesm_step(nesm_plan, layer, ids, k, eligible, hints);
+    if (n) q38_prefetch_experts(m, layer + 1, hints, n);
+}
+
 static void q38_load_fp8_expert_weight(Model *m,const char *wn,const char *sn,
                                         Q38Weight *out,int O,int I) {
     st_tensor *w=st_find(&m->S,wn),*sc=st_find(&m->S,sn);
@@ -5468,6 +5476,7 @@ static int q38_moe_decode_grouped(Model *m,Layer *l,int layer,const float *x,int
         double top=0;for(int z=0;z<K;z++)top+=val[z];double den=c->norm_topk?top:all;
         for(int z=0;z<K;z++)gates[s*K+z]=(float)(val[z]/den);
         rt_route(layer,row0+s,ix,gates+(int64_t)s*K,K);
+        if (nesm_plan && S == 1 && !row0) q38_nesm(m, layer, ix, K);
     }
     /* the CUDA tier's residents of the row run on the device from here on (qt_take adds them
      * after the CPU's, as the loop does); the rest are this function's */
@@ -5655,6 +5664,7 @@ static void q38_moe_decode_ex(Model *m,Layer *l,int layer,const float *x,int S,f
         float route_gates[Q38_MAX_TOPK];
         for(int z=0;z<K;z++) route_gates[z]=(float)(val[z]/den);
         rt_route(layer,s,idx,route_gates,K); /* shared counts + post-normalization trace */
+        if (nesm_plan && S == 1) q38_nesm(m, layer, idx, K);
         if(g_q38_dump)q38_dump_add(layer,xs,idx,route_gates,K,H);
         /* Resident experts run on the GPU from here on (asynchronously); the
          * CPU only loads and computes the rest, in route order. The tier

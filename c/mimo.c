@@ -69,6 +69,7 @@
 #include "serve_codec.h"
 #include "serve_poll.h"
 #include "stop_ids.h"
+#include "nesm_shards.h"
 #include "route_trace.h"   /* the routing history (.coli_usage): the tier's warm start, the planner's pins */
 #if defined(__AVX2__)
 #include <immintrin.h>
@@ -1094,6 +1095,7 @@ static char g_mimo_usage[2100];
 static void mimo_telemetry_save(void) { if (g_mimo_usage[0]) rt_save(g_mimo_usage, 0); }
 static void mimo_telemetry_init(const char *snap, const Cfg *c) {
     rt_init("mimo", c->n_layers, c->n_experts);
+    nesm_start(getenv("COLI_NESM_PLAN"), "mimo", c->n_layers, c->n_experts);
     for (int i = 0; i < c->n_layers; i++) if (!c->moe[i]) rt_drop_row(i);
     rt_drop_row(c->n_layers);   /* the inclusive extra row: no routed MTP here */
     const char *up = getenv("COLI_USAGE");
@@ -1520,6 +1522,11 @@ static void moe(Model *m, int li, const float *xn, int n, float *out) {
         for (int j = 0; j < K; j++) w[j] = (c->norm_topk && K > 1 ? w[j] / (sum + 1e-20f) : w[j]) * c->route_scale;
         for (int j = 0; j < K; j++) m->ehit[li][s[j]] = 1;
         rt_route(li, t, s, w, K);
+    }
+    rt_trace_end();
+    if (nesm_plan && n == 1) {
+        static const char *const parts[] = {"gate_proj.weight", "up_proj.weight", "down_proj.weight"};
+        nesm_shard_hints(&m->S, li, sel, K, "model", "%s.layers.%d.mlp.experts.%d", parts, 3);
     }
     free(logits);
     memset(out, 0, (size_t)n * H * sizeof(float));

@@ -132,6 +132,11 @@ is the input to `tools/route_pairs.py`, which builds the `.coli_pairs` table use
 computes, and it does disable the device-side router (which would otherwise bypass the CPU
 ranking the trace records).
 
+[NESM NEXT GEN MycNA](nesm.md) also consumes these traces for offline training.
+The standalone Qwen 3.6, Inkling and DeepSeek V4.1 host paths emit selections
+even without a device tier. DeepSeek V4 emits single-row host selections from
+the hybrid block only. Device-only routes can bypass the trace.
+
 ## Using it from a new engine
 
 ```c

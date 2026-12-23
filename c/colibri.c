@@ -84,6 +84,7 @@
 #include "pin_pool.h"   /* piu scatti annidati dello stato */
 #include "park.h"       /* a short request keeps the one slot's conversation aside (COLI_PARK) */
 #include "prompt_break.h"   /* a served prompt that a STOP or CANCEL stops between two layers */
+#include "nesm_plan.h"
 #include "route_trace.h"                           /* ROUTE_TRACE + .coli_usage, engine-agnostic (#700) */
 #include "kv_fp8.h"                               /* KV8=1: cache latente in fp8 e4m3 + scala per-riga */
 #include "kv_tq.h"                                /* KV_TQ=3|4: cache latente PolarQuant (rot+polare) */
@@ -7033,6 +7034,12 @@ static void moe(Model *m, Layer *l, int layer, float *x, int S, float *out, int 
     free(rank_buf); free(rank_w);
     if(g_prof)m->t_route+=now_s()-route_t0;
     rt_trace_end();
+    if(nesm_plan && S==1){
+        int hints[NESM_MAX_HINTS];
+        int eligible=layer+1<c->n_layers && m->L[layer+1].sparse;
+        int n=nesm_step(nesm_plan,layer,idxs,keff[0],eligible,hints);
+        for(int j=0;j<n;j++) expert_prefetch(m,layer+1,hints[j]);
+    }
     if(g_couple && cp_pred && S<=8)
         for(int s2=0;s2<S;s2++) couple_prefetch(m,layer,idxs+(int64_t)s2*K,keff[s2]);
     if(g_looka && S==1 && layer<c->n_layers){
@@ -15053,6 +15060,7 @@ int main(int argc, char **argv){
         return 0;
     }
 #endif
+    nesm_start(getenv("COLI_NESM_PLAN"), "glm_moe_dsa", m.c.n_layers, m.c.n_experts);
     if(getenv("COUPLE")&&*getenv("COUPLE")){    /* coupling-scored cross-layer prefetch (#176) */
         g_couple_k=getenv("COUPLE_K")?atoi(getenv("COUPLE_K")):8;
         if(g_couple_k<1)g_couple_k=1; if(g_couple_k>32)g_couple_k=32;

@@ -625,6 +625,28 @@ class GgufImport(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
+    def test_nesm_preserves_tokens_and_routes(self):
+        snap = self.dir / "link"
+        trace, replay = self.dir / "original.trace", self.dir / "replay.trace"
+        plan = self.dir / "nesm"
+        env = {"COLI_LOOKUP": "0", "COLI_NESM_PLAN": "", "ROUTE_TRACE": str(trace)}
+        tokens = engine_tokens(snap, self.ref, env)
+        self.assertEqual(len(tokens), 12)
+        subprocess.run([sys.executable, str(HERE / "coli"), "nesm", "--model", str(snap),
+                        "--trace", str(trace), "--out", str(plan), "--predictor", "transition"],
+                       check=True, stdout=subprocess.PIPE)
+        ref = json.loads(self.ref.read_text())
+        ref["full_ids"] = ref["prompt_ids"] + list(map(int, tokens))
+        golden = self.dir / "golden.json"
+        golden.write_text(json.dumps(ref))
+        env.update(COLI_NESM_PLAN=str(plan / "nesm.plan"), ROUTE_TRACE=str(replay))
+        run = subprocess.run([str(ENGINE), "2", "8", str(golden)],
+                             env=dict(os.environ, SNAP=str(snap), OMP_NUM_THREADS="2",
+                                      COLI_NO_OMP_TUNE="1", **env), capture_output=True, check=True)
+        self.assertRegex(run.stderr, rb"\[NESM\] hints=[1-9]\d* scored=[1-9]")
+        self.assertIn(b"Matching tokens: 12/12", run.stdout + run.stderr)
+        self.assertEqual(trace.read_bytes(), replay.read_bytes())
+
     def test_directories_are_complete(self):
         for mode in ("link", "copy"):
             d = self.dir / mode
